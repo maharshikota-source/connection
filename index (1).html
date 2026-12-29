@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connection</title>
+<style>
+:root{--bg:#eef0fa;--card:#fff;--ink:#1d1b3a;--mine:#4b3fd1;--them:#e4e6f5;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#121126;--card:#1c1a36;--ink:#eeedfb;--them:#2b2950}}
+*{box-sizing:border-box;margin:0}html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:640px;height:100%;margin:auto;display:flex;flex-direction:column}
+header{display:flex;gap:8px;align-items:center;padding:12px;background:var(--card)}
+h1{font-size:1.3rem;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button{font:inherit;border:0;border-radius:20px;padding:8px 16px;background:var(--mine);color:#fff}
+#status:not(:empty){padding:8px 12px}
+.screen{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+button.row,label{background:var(--them);color:var(--ink);text-align:left;padding:12px 16px;border-radius:14px;flex:none}
+p{max-width:80%;padding:8px 14px;border-radius:16px;background:var(--them);align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap}
+p.me{align-self:flex-end;background:var(--mine);color:#fff}
+small{display:block;opacity:.7}
+form{display:flex;gap:8px;padding:12px;background:var(--card)}
+input:not([type=checkbox]){flex:1;min-width:0;font:inherit;padding:8px 14px;border-radius:20px;border:1px solid var(--them);background:var(--bg);color:var(--ink)}
+[hidden]{display:none!important}
+</style></head><body>
+<main>
+<header><button id="back" hidden>Back</button><h1>Connection</h1><button id="auth">Sign in with Google</button></header>
+<div id="status" role="status">Sign in to chat with your friends.</div>
+<div id="list" class="screen"></div>
+<div id="log" class="screen" hidden></div>
+<form hidden><input id="text" aria-label="Message" autocomplete="off" maxlength="1000"><button>Send</button></form>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,setDoc,addDoc,query,where,orderBy,limitToLast,onSnapshot,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const app=initializeApp({
+  apiKey:"AIzaSyAaqGH-gXIPxHVdX_p-3ZTBAz9FNfHhVHc",
+  authDomain:"connection-554d5.firebaseapp.com",
+  projectId:"connection-554d5",
+  appId:"1:445819249438:web:2976a3d76f9499cf52df0f"
+});
+const auth=getAuth(app),db=getFirestore(app);
+const $=s=>document.querySelector(s);
+const authBtn=$("#auth"),back=$("#back"),title=$("h1"),status=$("#status"),list=$("#list"),log=$("#log"),form=$("form"),input=$("#text");
+let me,people=[],chats=[],current=null,picking=false,stops=[],stopChat;
+const fail=e=>status.textContent="Something went wrong: "+e.code;
+const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text||"";if(cls)n.className=cls;return n};
+const row=(text,click)=>{const b=el("button",text,"row");b.onclick=click;return b};
+
+function drawList(){
+  if(picking||!me)return;
+  const others=people.filter(p=>p.id!==me.uid),groups=chats.filter(c=>c.group);
+  list.replaceChildren(
+    el("button","New group"),
+    el("small","Groups"),...groups.map(g=>row(g.name,()=>openChat(g.id,g.name))),
+    el("small",others.length?"People":"No friends yet. Send them your link."),
+    ...others.map(p=>row(p.name,()=>openDirect(p))));
+  list.firstChild.onclick=pickGroup;
+}
+function pickGroup(){
+  picking=true;back.hidden=false;
+  const name=el("input");name.placeholder="Group name";name.maxLength=40;name.style.flex="none";
+  const boxes=people.filter(p=>p.id!==me.uid).map(p=>{
+    const l=el("label"),c=el("input");c.type="checkbox";c.value=p.id;l.append(c," "+p.name);return l});
+  const create=el("button","Create group");
+  create.onclick=()=>{
+    const ids=[...list.querySelectorAll(":checked")].map(c=>c.value),title=name.value.trim();
+    if(!title||!ids.length){status.textContent="Type a group name and tick at least one friend.";return}
+    status.textContent="";
+    setDoc(doc(collection(db,"chats")),{group:true,name:title,members:[me.uid,...ids]}).then(home).catch(fail);
+  };
+  list.replaceChildren(name,...boxes,create);
+}
+async function openDirect(p){
+  const members=[me.uid,p.id].sort(),id=members.join("_");
+  if(!chats.some(c=>c.id===id)){
+    // Fails harmlessly if the chat already exists
+    await setDoc(doc(db,"chats",id),{group:false,name:"",members}).catch(()=>{});
+  }
+  openChat(id,p.name);
+}
+function openChat(id,name){
+  if(stopChat)stopChat();
+  current=id;title.textContent=name;back.hidden=false;list.hidden=true;log.hidden=form.hidden=false;log.replaceChildren();status.textContent="";
+  stopChat=onSnapshot(query(collection(db,"chats",id,"messages"),orderBy("ts"),limitToLast(100)),snap=>{
+    log.replaceChildren(...snap.docs.map(d=>{
+      const m=d.data(),p=el("p","",m.uid===me.uid?"me":"");
+      p.append(el("small",m.name),m.text);return p}));
+    log.scrollTop=log.scrollHeight;
+  },fail);
+}
+function home(){
+  if(stopChat)stopChat();
+  stopChat=null;current=null;picking=false;title.textContent="Connection";status.textContent="";
+  back.hidden=log.hidden=form.hidden=true;list.hidden=false;drawList();
+}
+back.onclick=home;
+authBtn.onclick=()=>auth.currentUser?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(fail);
+onAuthStateChanged(auth,user=>{
+  stops.forEach(s=>s());stops=[];me=user;people=[];chats=[];home();list.replaceChildren();
+  authBtn.textContent=user?"Sign out":"Sign in with Google";
+  if(!user){status.textContent="Sign in to chat with your friends.";return}
+  setDoc(doc(db,"users",user.uid),{name:(user.displayName||"Friend").slice(0,60)}).catch(fail);
+  stops=[
+    onSnapshot(collection(db,"users"),s=>{people=s.docs.map(d=>({id:d.id,...d.data()}));drawList()},fail),
+    onSnapshot(query(collection(db,"chats"),where("members","array-contains",user.uid)),s=>{chats=s.docs.map(d=>({id:d.id,...d.data()}));drawList()},fail)
+  ];
+});
+form.onsubmit=e=>{
+  e.preventDefault();
+  const text=input.value.trim();
+  if(!text||!current)return;
+  input.value="";
+  addDoc(collection(db,"chats",current,"messages"),{text,uid:me.uid,name:me.displayName||"Friend",ts:serverTimestamp()}).catch(fail);
+};
+</script>
+</body></html>
