@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connection</title>
+<style>
+:root{--bg:#eef0fa;--card:#fff;--ink:#1d1b3a;--mine:#4b3fd1;--them:#e4e6f5;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#121126;--card:#1c1a36;--ink:#eeedfb;--them:#2b2950}}
+*{box-sizing:border-box;margin:0}html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:640px;height:100%;margin:auto;display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px;background:var(--card)}
+h1{font-size:1.4rem}
+button{font:inherit;border:0;border-radius:20px;padding:8px 16px;background:var(--mine);color:#fff}
+#status{padding:8px 12px}
+#log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+p.msg{max-width:80%;padding:8px 14px;border-radius:16px;background:var(--them);align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap}
+p.me{align-self:flex-end;background:var(--mine);color:#fff}
+small{display:block;opacity:.7}
+form{display:flex;gap:8px;padding:12px;background:var(--card)}
+input{flex:1;min-width:0;font:inherit;padding:8px 14px;border-radius:20px;border:1px solid var(--them);background:var(--bg);color:var(--ink)}
+[hidden]{display:none!important}
+</style></head><body>
+<main>
+<header><h1>Connection</h1><button id="auth">Sign in with Google</button></header>
+<div id="status" role="status">Sign in to chat with your friends.</div>
+<div id="log"></div>
+<form hidden><input id="text" aria-label="Message" placeholder="Type a message" autocomplete="off" maxlength="1000"><button>Send</button></form>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,addDoc,query,orderBy,limitToLast,onSnapshot,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const app=initializeApp({
+  apiKey:"AIzaSyAaqGH-gXIPxHVdX_p-3ZTBAz9FNfHhVHc",
+  authDomain:"connection-554d5.firebaseapp.com",
+  projectId:"connection-554d5",
+  storageBucket:"connection-554d5.firebasestorage.app",
+  messagingSenderId:"445819249438",
+  appId:"1:445819249438:web:2976a3d76f9499cf52df0f"
+});
+const auth=getAuth(app),db=getFirestore(app),messages=collection(db,"messages");
+const $=s=>document.querySelector(s);
+const button=$("#auth"),status=$("#status"),log=$("#log"),form=$("form"),input=$("#text");
+let stop;
+button.onclick=()=>auth.currentUser?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>status.textContent="Sign-in failed: "+e.code);
+onAuthStateChanged(auth,user=>{
+  if(stop)stop();
+  log.replaceChildren();form.hidden=true;
+  button.textContent=user?"Sign out":"Sign in with Google";
+  status.textContent=user?"Loading messages…":"Sign in to chat with your friends.";
+  if(!user)return;
+  stop=onSnapshot(query(messages,orderBy("ts"),limitToLast(100)),snap=>{
+    form.hidden=false;status.textContent="";
+    log.replaceChildren(...snap.docs.map(d=>{
+      const m=d.data(),p=document.createElement("p"),who=document.createElement("small");
+      p.className=m.uid===user.uid?"msg me":"msg";
+      who.textContent=m.name;
+      p.append(who,m.text);
+      return p;
+    }));
+    log.scrollTop=log.scrollHeight;
+  },e=>status.textContent=e.code==="permission-denied"?user.email+" is not on the friends list.":"Could not load: "+e.code);
+});
+form.onsubmit=e=>{
+  e.preventDefault();
+  const text=input.value.trim(),u=auth.currentUser;
+  if(!text||!u)return;
+  input.value="";
+  addDoc(messages,{text,uid:u.uid,name:u.displayName||"Friend",ts:serverTimestamp()}).catch(err=>status.textContent="Not sent: "+err.code);
+};
+</script>
+</body></html>
